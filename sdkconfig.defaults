@@ -1,0 +1,21 @@
+# SafeStep defaults (applied when sdkconfig does not exist yet)
+CONFIG_IDF_TARGET="esp32s3"
+
+# 8 MB flash + custom partition table
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# PSRAM holds received photos while they are analysed. This board (ESP32-S3 QFN56, embedded 2 MB AP_3v3 PSRAM) uses QUAD mode;
+# for an 8 MB octal-PSRAM module (N8R8/N16R8) replace SPIRAM_MODE_QUAD with SPIRAM_MODE_OCT.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_MALLOC=y
+
+# Performance settings
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+

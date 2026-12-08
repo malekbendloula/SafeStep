@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafeStep — Tableau de bord</title>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #171b21; --line: #262c35; --text: #e6e9ee; --muted: #8b94a3;
+    --ok: #2fb67c; --warn: #e5a03a; --bad: #e5484d; --accent: #4c8dff;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 650; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); }
+  header .spacer { flex: 1; }
+  header input { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+  main { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; padding: 20px 24px; max-width: 1280px; margin: 0 auto; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .card h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 12px; text-transform: uppercase; letter-spacing: .04em; }
+  #statusCard { grid-column: span 12; display: flex; align-items: center; gap: 20px; transition: background .3s, border-color .3s; }
+  #statusCard.alert { background: #3a1517; border-color: var(--bad); }
+  #statusIcon { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; font-size: 28px; background: #1f3a2e; flex: none; }
+  #statusCard.alert #statusIcon { background: var(--bad); animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { transform: scale(1.08); } }
+  #statusText { font-size: 26px; font-weight: 700; }
+  #statusSub { color: var(--muted); font-size: 14px; margin-top: 4px; }
+  .metric { grid-column: span 4; }
+  .metric .value { font-size: 36px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .metric .unit { font-size: 15px; color: var(--muted); font-weight: 500; margin-left: 4px; }
+  .metric canvas { width: 100%; height: 70px; display: block; margin-top: 10px; }
+  .wide { grid-column: span 7; } .narrow { grid-column: span 5; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; font-size: 14px; cursor: pointer; font-weight: 550; }
+  button.secondary { background: #2a313b; }
+  button:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row input[type=number] { width: 90px; background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 7px 8px; font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; }
+  td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; }
+  .tbl-wrap { max-height: 260px; overflow: auto; }
+  .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #2a313b; }
+  .tag.bad { background: #4a1d20; color: #ffb3b5; }
+  #imgWrap { position: relative; margin-top: 12px; background: var(--bg); border-radius: 8px; min-height: 160px; display: grid; place-items: center; overflow: hidden; }
+  #imgWrap img, #imgWrap video { max-width: 100%; max-height: 300px; display: block; }
+  #imgWrap .box { position: absolute; border: 3px solid var(--bad); border-radius: 4px; }
+  #imgWrap .box span { position: absolute; top: -22px; left: -3px; background: var(--bad); color: #fff; font-size: 12px; padding: 1px 6px; border-radius: 4px; }
+  #imgPlaceholder { color: var(--muted); font-size: 14px; padding: 24px; text-align: center; }
+  #visionResult { margin-top: 10px; font-size: 15px; font-weight: 600; min-height: 22px; }
+  #log { grid-column: span 12; }
+  #logList { font: 12px ui-monospace, Consolas, monospace; color: var(--muted); max-height: 160px; overflow: auto; white-space: pre-wrap; }
+  .muted { color: var(--muted); font-size: 13px; }
+  @media (max-width: 900px) { .metric, .wide, .narrow { grid-column: span 12; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>SafeStep</h1>
+  <span class="pill"><span id="brokerDot" class="dot"></span><span id="brokerText">Broker : connexion…</span></span>
+  <span class="pill"><span id="deviceDot" class="dot"></span><span id="deviceText">Appareil : en attente</span></span>
+  <span class="spacer"></span>
+  <label class="pill">Broker <input id="brokerUrl" size="34"></label>
+  <label class="pill">Préfixe <input id="prefix" size="10"></label>
+  <button class="secondary" id="reconnect">Appliquer</button>
+</header>
+
+<main>
+  <section class="card" id="statusCard">
+    <div id="statusIcon">✓</div>
+    <div>
+      <div id="statusText">En attente de données…</div>
+      <div id="statusSub">La télémétrie arrive toutes les 5 secondes.</div>
+    </div>
+  </section>
+
+  <section class="card metric">
+    <h2>Rythme cardiaque</h2>
+    <div><span class="value" id="bpm">--</span><span class="unit">BPM</span></div>
+    <canvas id="bpmChart"></canvas>
+  </section>
+  <section class="card metric">
+    <h2>Température</h2>
+    <div><span class="value" id="temp">--</span><span class="unit">°C</span></div>
+    <canvas id="tempChart"></canvas>
+  </section>
+  <section class="card metric">
+    <h2>Accélération</h2>
+    <div><span class="value" id="acc">--</span><span class="unit">g</span></div>
+    <canvas id="accChart"></canvas>
+  </section>
+
+  <section class="card wide">
+    <h2>Détection du feu par photo</h2>
+    <div class="row">
+      <button id="pickBtn">Choisir une photo</button>
+      <button class="secondary" id="camBtn">Webcam</button>
+      <button class="secondary" id="snapBtn" style="display:none">Prendre la photo</button>
+      <input type="file" id="fileInput" accept="image/*" hidden>
+      <span class="muted" id="imgInfo"></span>
+    </div>
+    <div id="imgWrap"><div id="imgPlaceholder">La photo est réduite puis envoyée à l'appareil, qui renvoie son verdict.</div></div>
+    <div id="visionResult"></div>
+  </section>
+
+  <section class="card narrow">
+    <h2>Réglages &amp; historique</h2>
+    <div class="row">
+      <label class="muted" for="bpmMax">Seuil BPM max</label>
+      <input type="number" id="bpmMax" min="40" max="220" value="130">
+      <button id="setBpm">Envoyer</button>
+    </div>
+    <p class="muted" style="margin:8px 0 14px">Entre 40 et 220. Au-delà, l'alarme « BPM_ELEVE » se déclenche.</p>
+    <div class="row"><button class="secondary" id="histBtn">Charger l'historique</button></div>
+    <div class="tbl-wrap">
+      <table><thead><tr><th>Date</th><th>Événement</th><th>BPM</th></tr></thead><tbody id="histBody"></tbody></table>
+    </div>
+  </section>
+
+  <section class="card" id="log">
+    <h2>Journal</h2>
+    <div id="logList"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const DEFAULTS = { broker: "wss://broker.hivemq.com:8884/mqtt", prefix: "safestep" };
+const cfg = {
+  broker: localStorage.getItem("ss.broker") || DEFAULTS.broker,
+  prefix: localStorage.getItem("ss.prefix") || DEFAULTS.prefix,
+};
+$("brokerUrl").value = cfg.broker;
+$("prefix").value = cfg.prefix;
+
+const MAX_B64 = 64 * 1024;          // limite cote appareil (MAX_B64 dans main.c)
+const ALERT_LABELS = {
+  SOS_URGENCE: "SOS — bouton d'urgence pressé",
+  CHUTE_DETECTEE: "Chute détectée",
+  BPM_ELEVE: "Rythme cardiaque trop élevé",
+  "IA:DANGER_fire": "Feu détecté sur la photo",
+};
+let client = null, lastTelemetry = 0, pendingImage = null;
+const series = { bpm: [], temp: [], acc: [] };
+
+function log(msg) {
+  const t = new Date().toLocaleTimeString();
+  const el = $("logList");
+  el.textContent = `${t}  ${msg}\n` + el.textContent.slice(0, 6000);
+}
+const topic = (s) => `${cfg.prefix}/${s}`;
+
+function setDot(dot, textEl, cls, text) { $(dot).className = "dot " + cls; $(textEl).textContent = text; }
+
+function connect() {
+  if (client) client.end(true);
+  setDot("brokerDot", "brokerText", "warn", "Broker : connexion…");
+  client = mqtt.connect(cfg.broker, {
+    clientId: "safestep-dash-" + Math.random().toString(16).slice(2, 10),
+    reconnectPeriod: 3000, connectTimeout: 10000, clean: true,
+  });
+  client.on("connect", () => {
+    setDot("brokerDot", "brokerText", "ok", "Broker : connecté");
+    client.subscribe([topic("telemetry"), topic("history"), topic("result")], { qos: 1 });
+    log(`Connecté à ${cfg.broker}, préfixe « ${cfg.prefix} »`);
+  });
+  client.on("reconnect", () => setDot("brokerDot", "brokerText", "warn", "Broker : reconnexion…"));
+  client.on("offline", () => setDot("brokerDot", "brokerText", "bad", "Broker : hors ligne"));
+  client.on("error", (e) => log("Erreur MQTT : " + e.message));
+  client.on("message", (t, payload) => {
+    const s = payload.toString();
+    if (t === topic("telemetry")) onTelemetry(s);
+    else if (t === topic("history")) onHistory(s);
+    else if (t === topic("result")) onResult(s);
+  });
+}
+
+function onTelemetry(s) {
+  let d; try { d = JSON.parse(s); } catch { return log("Télémétrie illisible : " + s); }
+  lastTelemetry = Date.now();
+  $("bpm").textContent = d.bpm;
+  $("temp").textContent = Number(d.temp).toFixed(1);
+  $("acc").textContent = Number(d.acc).toFixed(2);
+  push("bpm", d.bpm); push("temp", d.temp); push("acc", d.acc);
+  draw("bpmChart", series.bpm, "#e5484d"); draw("tempChart", series.temp, "#e5a03a"); draw("accChart", series.acc, "#4c8dff", 1.8);
+
+  const st = String(d.status || "OK");
+  const alert = st in ALERT_LABELS;
+  $("statusCard").classList.toggle("alert", alert);
+  $("statusIcon").textContent = alert ? "!" : "✓";
+  $("statusText").textContent = alert ? ALERT_LABELS[st] : (st === "OK" ? "Tout va bien" : st.replace(/^IA:/, "Photo : "));
+  $("statusSub").textContent = `Statut appareil : ${st} · mis à jour ${new Date().toLocaleTimeString()}`;
+  if (alert && document.title.indexOf("⚠") !== 0) document.title = "⚠ " + document.title;
+  if (!alert) document.title = document.title.replace(/^⚠ /, "");
+}
+
+function push(k, v) { series[k].push(Number(v)); if (series[k].length > 60) series[k].shift(); }
+
+function draw(id, data, color, threshold) {
+  const c = $(id), dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
+  if (data.length < 2) return;
+  let lo = Math.min(...data), hi = Math.max(...data);
+  if (threshold !== undefined) hi = Math.max(hi, threshold);
+  if (hi - lo < 1e-6) { lo -= 1; hi += 1; }
+  const pad = 4, x = (i) => (i / (data.length - 1)) * w, y = (v) => h - pad - ((v - lo) / (hi - lo)) * (h - 2 * pad);
+  if (threshold !== undefined) {
+    g.strokeStyle = "#e5484d66"; g.setLineDash([4, 4]); g.beginPath();
+    g.moveTo(0, y(threshold)); g.lineTo(w, y(threshold)); g.stroke(); g.setLineDash([]);
+  }
+  g.strokeStyle = color; g.lineWidth = 2; g.beginPath();
+  data.forEach((v, i) => (i ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v))));
+  g.stroke();
+}
+
+// Appareil "en ligne" si une telemetrie est arrivee dans les 12 dernieres secondes
+setInterval(() => {
+  if (!lastTelemetry) return;
+  const age = (Date.now() - lastTelemetry) / 1000;
+  if (age < 12) setDot("deviceDot", "deviceText", "ok", "Appareil : en ligne");
+  else setDot("deviceDot", "deviceText", "bad", `Appareil : silencieux depuis ${Math.round(age)} s`);
+}, 1000);
+
+function onHistory(s) {
+  const body = $("histBody");
+  body.innerHTML = "";
+  if (s.trim() === "NO_HISTORY_YET") { body.innerHTML = '<tr><td colspan="3" class="muted">Aucun événement enregistré</td></tr>'; return; }
+  s.trim().split("\n").reverse().forEach((line) => {
+    const [date, ev, bpm] = line.split(";").map((p) => p.trim());
+    const tr = document.createElement("tr");
+    const isAlert = ev && (ev in ALERT_LABELS || ev.startsWith("IA:DANGER"));
+    tr.innerHTML = "<td></td><td><span class='tag'></span></td><td></td>";
+    tr.children[0].textContent = date || "";
+    tr.children[1].firstChild.textContent = (ev && ALERT_LABELS[ev]) || ev || "";
+    if (isAlert) tr.children[1].firstChild.classList.add("bad");
+    tr.children[2].textContent = (bpm || "").replace("BPM=", "");
+    body.appendChild(tr);
+  });
+  log(`Historique reçu (${s.trim().split("\n").length} lignes)`);
+}
+
+function send(cmd) {
+  if (!client || !client.connected) return log("Pas connecté au broker");
+  client.publish(topic("cmd"), cmd, { qos: 1 });
+  log("→ " + cmd);
+}
+$("histBtn").onclick = () => send("GET_HISTORY");
+$("setBpm").onclick = () => {
+  const v = parseInt($("bpmMax").value, 10);
+  if (!(v >= 40 && v <= 220)) return log("Seuil invalide : il doit être entre 40 et 220");
+  send(`CONFIG:{"bpm_max":${v}}`);
+};
+$("reconnect").onclick = () => {
+  cfg.broker = $("brokerUrl").value.trim() || DEFAULTS.broker;
+  cfg.prefix = $("prefix").value.trim() || DEFAULTS.prefix;
+  localStorage.setItem("ss.broker", cfg.broker); localStorage.setItem("ss.prefix", cfg.prefix);
+  lastTelemetry = 0; setDot("deviceDot", "deviceText", "", "Appareil : en attente");
+  connect();
+};
+
+// --- Photo -> JPEG reduit -> base64 -> MQTT ---
+function showImage(dataUrl) {
+  const wrap = $("imgWrap");
+  wrap.innerHTML = "";
+  const img = new Image(); img.src = dataUrl; img.id = "sentImg";
+  wrap.appendChild(img);
+}
+
+function encodeForDevice(source, sw, sh) {
+  // Reduire a 640 px max et baisser la qualite jusqu'a passer sous la limite de l'appareil
+  let scale = Math.min(1, 640 / Math.max(sw, sh));
+  const canvas = document.createElement("canvas");
+  for (let attempt = 0; attempt < 8; attempt++) {
+    canvas.width = Math.round(sw * scale); canvas.height = Math.round(sh * scale);
+    canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
+    for (const q of [0.8, 0.65, 0.5]) {
+      const url = canvas.toDataURL("image/jpeg", q);
+      if (url.length <= MAX_B64) return { url, w: canvas.width, h: canvas.height };
+    }
+    scale *= 0.75;
+  }
+  return null;
+}
+
+function sendImage(source, sw, sh) {
+  if (!client || !client.connected) return log("Pas connecté au broker");
+  const enc = encodeForDevice(source, sw, sh);
+  if (!enc) return log("Impossible de réduire la photo sous 64 Ko");
+  showImage(enc.url);
+  $("imgInfo").textContent = `${enc.w}×${enc.h}, ${(enc.url.length / 1024).toFixed(1)} Ko envoyés`;
+  $("visionResult").textContent = "Analyse en cours…";
+  $("visionResult").style.color = "var(--muted)";
+  pendingImage = performance.now();
+  client.publish(topic("image"), enc.url, { qos: 0 });
+  log(`→ photo ${enc.w}×${enc.h} (${(enc.url.length / 1024).toFixed(1)} Ko)`);
+  setTimeout(() => {
+    if (pendingImage) { pendingImage = null; $("visionResult").textContent = "Pas de réponse (appareil occupé ou hors ligne ?)"; }
+  }, 20000);
+}
+
+function onResult(s) {
+  let r; try { r = JSON.parse(s); } catch { return log("Résultat illisible : " + s); }
+  const rtt = pendingImage ? Math.round(performance.now() - pendingImage) : null;
+  pendingImage = null;
+  const res = $("visionResult");
+  if (r.error) { res.textContent = "Erreur de l'appareil : " + r.error; res.style.color = "var(--warn)"; return log("Vision : " + r.error); }
+  const danger = r.state === "danger";
+  res.textContent = (danger ? "🔥 Feu détecté" : "✓ Aucun feu détecté") +
+    ` — analyse ${r.ms} ms` + (rtt ? `, aller-retour ${(rtt / 1000).toFixed(1)} s` : "");
+  res.style.color = danger ? "var(--bad)" : "var(--ok)";
+  const img = $("sentImg");
+  if (img) {
+    const place = () => {
+      for (const b of r.boxes || []) {
+        const el = document.createElement("div"); el.className = "box";
+        el.style.left = img.offsetLeft + b.x * img.clientWidth + "px";
+        el.style.top = img.offsetTop + b.y * img.clientHeight + "px";
+        el.style.width = b.w * img.clientWidth + "px";
+        el.style.height = b.h * img.clientHeight + "px";
+        const label = document.createElement("span"); label.textContent = b.l === "fire" ? "feu" : b.l;
+        el.appendChild(label); $("imgWrap").appendChild(el);
+      }
+    };
+    img.complete ? place() : (img.onload = place);
+  }
+  log(`Vision : ${r.state} (${r.ms} ms)`);
+}
+
+$("pickBtn").onclick = () => $("fileInput").click();
+$("fileInput").onchange = (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => { sendImage(img, img.naturalWidth, img.naturalHeight); URL.revokeObjectURL(img.src); };
+  img.src = URL.createObjectURL(f);
+  e.target.value = "";
+};
+
+let stream = null;
+$("camBtn").onclick = async () => {
+  if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; $("snapBtn").style.display = "none"; $("camBtn").textContent = "Webcam"; return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640 } });
+    const v = document.createElement("video"); v.autoplay = true; v.playsInline = true; v.srcObject = stream; v.id = "cam";
+    $("imgWrap").innerHTML = ""; $("imgWrap").appendChild(v);
+    $("snapBtn").style.display = ""; $("camBtn").textContent = "Fermer la webcam";
+  } catch (err) { log("Webcam indisponible : " + err.message); }
+};
+$("snapBtn").onclick = () => {
+  const v = $("cam"); if (!v) return;
+  sendImage(v, v.videoWidth, v.videoHeight);
+  stream.getTracks().forEach((t) => t.stop()); stream = null;
+  $("snapBtn").style.display = "none"; $("camBtn").textContent = "Webcam";
+};
+
+window.addEventListener("resize", () => {
+  draw("bpmChart", series.bpm, "#e5484d"); draw("tempChart", series.temp, "#e5a03a"); draw("accChart", series.acc, "#4c8dff", 1.8);
+});
+connect();
+</script>
+</body>
+</html>

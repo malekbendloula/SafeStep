@@ -11,5 +11,25 @@ menu "SafeStep Configuration"
     config SAFESTEP_MQTT_BROKER_URI
         string "MQTT broker URI"
         default "mqtt://broker.hivemq.com:1883"
+        help
+            The default is a PUBLIC broker: anyone can read the telemetry and send
+            commands/images. Use your own broker (ideally mqtts:// with credentials)
+            for anything beyond a demo.
+
+    config SAFESTEP_MQTT_USERNAME
+        string "MQTT username (empty = anonymous)"
+        default ""
+
+    config SAFESTEP_MQTT_PASSWORD
+        string "MQTT password (used only when a username is set)"
+        default ""
+
+    config SAFESTEP_MQTT_TOPIC_PREFIX
+        string "MQTT topic prefix"
+        default "safestep"
+        help
+            Topics are <prefix>/telemetry, /cmd, /history, /image and /result.
+            On a shared broker use a unique prefix so other users do not
+            receive or control this device.
 
 endmenu

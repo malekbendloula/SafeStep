@@ -19,13 +19,11 @@
       "inheritDefault": "hidden"
     }
   },
-  "clangd.path": "/home/malek/.espressif/tools/esp-clangd/esp-21.1.3_20260408/esp-clangd/bin/clangd",
   "clangd.arguments": [
     "--background-index",
     "--query-driver=**",
-    "--compile-commands-dir=/home/malek/esp_project/smartdevice/build"
+    "--compile-commands-dir=${workspaceFolder}/build"
   ],
-  "idf.currentSetup": "/home/malek/.espressif/v6.1.1/esp-idf",
   "idf.customExtraVars": {
     "IDF_TARGET": "esp32s3"
   },

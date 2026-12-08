@@ -9,55 +9,6 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.7.19~2
-  espressif/coco_detect:
-    component_hash: 2be6a890923a45fc3f9733310c2928a331eb39c5f288bd38c33b83604dcab2ca
-    dependencies:
-    - name: espressif/esp-dl
-      registry_url: https://components.espressif.com
-      require: private
-      version: ~3.3.14
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    version: 0.4.3
-  espressif/dl_fft:
-    component_hash: 965be7152132b365061abf5fc5fc7b85e525f73b94a204cdda61cfe9572c0d77
-    dependencies:
-    - name: idf
-      require: private
-      version: '>=5.0'
-    source:
-      registry_url: https://components.espressif.com
-      type: service
-    version: 0.8.0
-  espressif/esp-dl:
-    component_hash: e4137a2f8f07eff4c9bcdbc1f42dfa8e0073ba7c3f7d63e40b8ca3813ef1b03c
-    dependencies:
-    - name: espressif/dl_fft
-      registry_url: https://components.espressif.com
-      require: private
-      version: '>=0.8.0'
-    - name: espressif/esp_new_jpeg
-      registry_url: https://components.espressif.com
-      require: private
-      version: ^1
-    - name: idf
-      require: private
-      version: '*'
-    source:
-      registry_url: https://components.espressif.com
-      type: service
-    targets:
-    - esp32
-    - esp32c2
-    - esp32c3
-    - esp32c5
-    - esp32c6
-    - esp32p4
-    - esp32s2
-    - esp32s3
-    - esp32s31
-    version: 3.3.16
   espressif/esp_new_jpeg:
     component_hash: e1e7e6991193c41ed6c9fc386702aa7821433319e7aa9c3147cd3236310cd69c
     dependencies: []
@@ -103,11 +54,10 @@ dependencies:
     version: 1.23.4
 direct_dependencies:
 - espressif/cjson
-- espressif/coco_detect
 - espressif/esp_new_jpeg
 - espressif/mqtt
 - idf
 - joltwallet/littlefs
-manifest_hash: ed8138cdef4aa882e334e549ded1770d1d7c2680d5c1fcae59782132e95f141d
+manifest_hash: ebfd569296de34bd0eb288b527625d02acdf67d252099d6954c01ea1af7cf10f
 target: esp32s3
 version: 3.0.0

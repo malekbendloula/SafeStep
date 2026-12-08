@@ -1,4 +1,6 @@
-idf_component_register(SRCS "main.c" "vision_yolo.cpp"
+idf_component_register(SRCS "main.c" "vision.c"
                        INCLUDE_DIRS "."
-                       REQUIRES driver esp_adc esp_wifi esp_netif esp_event nvs_flash
-                                espressif__mqtt espressif__cjson esp_timer esp_psram mbedtls)
+                       REQUIRES esp_driver_gpio esp_driver_i2c esp_driver_spi esp_driver_ledc
+                                esp_adc esp_wifi esp_netif esp_event esp_timer nvs_flash lwip
+                                mbedtls espressif__mqtt espressif__cjson joltwallet__littlefs
+                                espressif__esp_new_jpeg)
