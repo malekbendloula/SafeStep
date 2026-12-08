@@ -12,8 +12,16 @@
 static const char *TAG = "VISION";
 
 #define TARGET_MAX_SIDE 320     // l'analyse se fait sur une image reduite a ~320 px
-#define FIRE_SENS_PCT   3.0f    // surface minimale de "couleur de feu" (en % de l'image)
 #define GRID            14      // grille de regroupement des pixels de feu
+// Reglages mesures sur une vraie photo de flamme (webcam) comparee a de la peau :
+// flamme : saturation ~0.41-0.49, teinte ~24-40 deg ; peau : saturation <= 0.38, teinte <= 27 deg.
+#define FIRE_MIN_RED    205     // pixel lumineux
+#define FIRE_MIN_SAT    42      // saturation >= 0.42 (en %)
+#define FIRE_HUE_MIN    26      // teinte (degres) : au-dessus de la peau...
+#define FIRE_HUE_MAX    55      // ...et en dessous du jaune-vert
+#define FIRE_MIN_PCT    0.5f    // au moins 0,5 % de l'image en couleur de feu
+#define FIRE_CELL_PCT   8       // une case de la grille compte si >= 8 % de ses pixels sont "feu"
+#define FIRE_MIN_CELLS  2       // une flamme fine occupe peu de cases
 
 static void add_det(vision_result_t *out, const char *label, float x, float y, float w, float h)
 {
@@ -23,28 +31,36 @@ static void add_det(vision_result_t *out, const char *label, float x, float y, f
     d->x = x; d->y = y; d->w = w; d->h = h;
 }
 
-// Feu par la couleur : pixels rouge/orange/jaune vifs, regroupes en zones (grille 14x14)
+static inline bool is_fire_pixel(int r, int g, int b)
+{
+    if (r < FIRE_MIN_RED || g > r || g < b) return false;   // rouge dominant, entre rouge et jaune
+    int df = r - b;
+    if (df * 100 < FIRE_MIN_SAT * r) return false;           // assez sature
+    int hue60 = 60 * (g - b);                                 // teinte = hue60 / df degres
+    return hue60 >= FIRE_HUE_MIN * df && hue60 <= FIRE_HUE_MAX * df;
+}
+
+// Feu par la couleur : pixels orange/jaune vifs, regroupes en zones (grille 14x14)
 static void fire_by_color(const uint8_t *rgb, int w, int h, vision_result_t *out)
 {
     int cnt[GRID * GRID] = {0};
+    int total = 0;
     for (int y = 0; y < h; y++) {
         const uint8_t *row = rgb + (size_t)y * w * 3;
         int cy = y * GRID / h;
         for (int x = 0; x < w; x++) {
-            int r = row[x * 3], g = row[x * 3 + 1], b = row[x * 3 + 2];
-            if (r < 199 || g > r || g < b) continue;      // rouge dominant, vif, teinte entre rouge et jaune
-            int df = r - b;
-            if (df * 20 < 11 * r) continue;               // saturation >= 0.55
-            if (12 * (g - b) > 11 * df) continue;         // teinte <= 55 degres
-            cnt[cy * GRID + x * GRID / w]++;
+            if (is_fire_pixel(row[x * 3], row[x * 3 + 1], row[x * 3 + 2])) {
+                cnt[cy * GRID + x * GRID / w]++;
+                total++;
+            }
         }
     }
+    if (total < FIRE_MIN_PCT / 100.0f * w * h) return;
     float cell_px = (float)w * h / (GRID * GRID);
-    int need = (int)ceilf(FIRE_SENS_PCT / 100.0f * GRID * GRID);
-    if (need < 1) need = 1;
+    int need = FIRE_MIN_CELLS;
     int n = 0, x0 = GRID, y0 = GRID, x1 = -1, y1 = -1;
     for (int k = 0; k < GRID * GRID; k++) {
-        if (cnt[k] >= 0.3f * cell_px) {
+        if (cnt[k] >= FIRE_CELL_PCT / 100.0f * cell_px) {
             n++;
             int cx = k % GRID, cy = k / GRID;
             if (cx < x0) x0 = cx;

@@ -42,8 +42,15 @@
 // --- 1a. Safety thresholds ---
 #define BPM_MAX_MIN       40                // bornes acceptees pour bpm_max (CONFIG: / NVS)
 #define BPM_MAX_MAX       220
-#define FALL_G_THRESHOLD  1.8f              // seuil de chute (g)
-#define FALL_HOLD_MS      10000             // l'alarme de chute reste active 10 s (un choc dure < 100 ms)
+// Chute = chute libre (norme << 1 g pendant un moment) PUIS choc, dans la seconde qui suit.
+// Le simple seuil "> 1.8 g" se declenchait des qu'on bougeait l'appareil un peu vite.
+// (MMA7660 : +/-1.5 g par axe, donc les chocs saturent ; la chute libre est le signe fiable.)
+#define ACC_PERIOD_MS     20                // lecture de l'accelerometre a 50 Hz
+#define FREEFALL_G        0.5f              // en chute libre la norme tombe vers 0 g
+#define FREEFALL_MIN_MS   120               // duree minimale (= chute d'environ 7 cm)
+#define IMPACT_G          1.5f              // choc a l'arrivee
+#define IMPACT_WINDOW_MS  1000              // le choc doit suivre la chute libre dans la seconde
+#define FALL_HOLD_MS      10000             // l'alarme de chute reste active 10 s
 
 // --- 1c. Flash history ---
 #define HISTORY_PATH      "/storage/history.csv"
@@ -72,7 +79,7 @@
 #define LED_B_PIN       GPIO_NUM_21
 #define SOS_BTN_PIN     GPIO_NUM_19
 #define SPEAKER_PIN     GPIO_NUM_3
-#define POT1_ADC_CHAN   ADC_CHANNEL_3 // IO4
+#define POT1_ADC_CHAN   ADC_CHANNEL_0 // IO1 = A0 (Pot1 du shield ; Pot2 = A1 = IO2). Mesure sur la carte.
 
 static const char *TAG = "SAFESTEP";
 static i2c_master_dev_handle_t mma_dev, lm75_dev;
@@ -526,12 +533,16 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
 // --- FreeRTOS Task 1: Sensor Acquisition & Fall / Danger Detection ---
 static void sensor_task(void *pvParameters) {
     bool prev_alert = false;
-    int64_t fall_until_ms = 0;
+    int64_t fall_until_ms = 0, freefall_start_ms = -1, impact_deadline_ms = 0;
     float acc_norm = 1.0f, temp_c = 25.0f;   // last good readings
-    while (1) {
+    int bpm = 0, sos = 0;
+    for (uint32_t tick = 0;; tick++) {
+        int64_t now_ms = esp_timer_get_time() / 1000;
         uint8_t reg = 0x00, acc_raw[3] = {0}, temp_raw[2] = {0};
+
+        // --- Accelerometre a 50 Hz + detection de chute (chute libre puis choc) ---
         // MMA7660: bit 6 (Alert) means the sample was being updated -> keep the previous value
-        if (i2c_master_transmit_receive(mma_dev, &reg, 1, acc_raw, 3, 50) == ESP_OK &&
+        if (i2c_master_transmit_receive(mma_dev, &reg, 1, acc_raw, 3, 20) == ESP_OK &&
             !((acc_raw[0] | acc_raw[1] | acc_raw[2]) & 0x40)) {
             int8_t rx = (acc_raw[0] & 0x20) ? (int8_t)(acc_raw[0] | 0xC0) : (int8_t)(acc_raw[0] & 0x1F);
             int8_t ry = (acc_raw[1] & 0x20) ? (int8_t)(acc_raw[1] | 0xC0) : (int8_t)(acc_raw[1] & 0x1F);
@@ -539,22 +550,38 @@ static void sensor_task(void *pvParameters) {
             float ax = rx / 21.33f, ay = ry / 21.33f, az = rz / 21.33f;
             acc_norm = sqrtf(ax * ax + ay * ay + az * az);
         }
+        if (acc_norm < FREEFALL_G) {
+            if (freefall_start_ms < 0) freefall_start_ms = now_ms;
+            if (now_ms - freefall_start_ms >= FREEFALL_MIN_MS) impact_deadline_ms = now_ms + IMPACT_WINDOW_MS;
+        } else {
+            freefall_start_ms = -1;
+            if (acc_norm > IMPACT_G && now_ms <= impact_deadline_ms) {
+                ESP_LOGW(TAG, "Chute detectee : chute libre puis choc de %.2f g", acc_norm);
+                fall_until_ms = now_ms + FALL_HOLD_MS;
+                impact_deadline_ms = 0;
+            }
+        }
+        bool fall = now_ms <= fall_until_ms;
 
-        if (i2c_master_transmit_receive(lm75_dev, &reg, 1, temp_raw, 2, 50) == ESP_OK) {
+        // --- Le reste toutes les 100 ms ---
+        if (tick % (100 / ACC_PERIOD_MS) != 0) {
+            vTaskDelay(pdMS_TO_TICKS(ACC_PERIOD_MS));
+            continue;
+        }
+        if (tick % 10 == 0 &&   // LM75B : une conversion toutes les ~100 ms, 5 lectures/s suffisent
+            i2c_master_transmit_receive(lm75_dev, &reg, 1, temp_raw, 2, 50) == ESP_OK) {
             int16_t traw = (int16_t)(((temp_raw[0] << 8) | temp_raw[1]) >> 5);
             if (traw & 0x0400) traw |= (int16_t)0xF800;
             temp_c = traw * 0.125f;
         }
 
-        // A fall is a < 100 ms spike: latch it so the alarm actually sounds and is reported
-        int64_t now_ms = esp_timer_get_time() / 1000;
-        if (acc_norm > FALL_G_THRESHOLD) fall_until_ms = now_ms + FALL_HOLD_MS;
-        bool fall = now_ms <= fall_until_ms;
-
+        // Potentiometre -> BPM simule (45..160). Plus de valeur "75" de secours qui masquait
+        // un potentiometre au minimum ou mal branche.
         int raw_adc = 0;
-        adc_oneshot_read(adc1_handle, POT1_ADC_CHAN, &raw_adc);
-        int bpm = (raw_adc > 10) ? (45 + (raw_adc * 115) / 4095) : 75;
-        int sos = gpio_get_level(SOS_BTN_PIN);
+        if (adc_oneshot_read(adc1_handle, POT1_ADC_CHAN, &raw_adc) == ESP_OK) {
+            bpm = 45 + (raw_adc * 115) / 4095;
+        }
+        sos = gpio_get_level(SOS_BTN_PIN);
 
         char log_status[32] = "";
         xSemaphoreTake(state_mutex, portMAX_DELAY);
@@ -591,7 +618,7 @@ static void sensor_task(void *pvParameters) {
         // Flash I/O outside the state lock so the display/MQTT tasks are not blocked
         if (log_status[0]) log_event_to_flash(log_status, bpm);
 
-        vTaskDelay(pdMS_TO_TICKS(100));
+        vTaskDelay(pdMS_TO_TICKS(ACC_PERIOD_MS));
     }
 }
 
@@ -714,8 +741,11 @@ void app_main(void) {
     ESP_ERROR_CHECK(i2c_master_bus_add_device(i2c_bus, &mma_c, &mma_dev));
     i2c_device_config_t lm75_c = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = LM75B_ADDR, .scl_speed_hz = 100000 };
     ESP_ERROR_CHECK(i2c_master_bus_add_device(i2c_bus, &lm75_c, &lm75_dev));
-    uint8_t wake[2] = {0x07, 0x01};
-    if (i2c_master_transmit(mma_dev, wake, 2, 100) != ESP_OK) {
+    // MMA7660: standby -> 120 echantillons/s (registre SR, modifiable seulement en standby) -> actif
+    uint8_t standby[2] = {0x07, 0x00}, rate[2] = {0x08, 0x00}, wake[2] = {0x07, 0x01};
+    if (i2c_master_transmit(mma_dev, standby, 2, 100) != ESP_OK ||
+        i2c_master_transmit(mma_dev, rate, 2, 100) != ESP_OK ||
+        i2c_master_transmit(mma_dev, wake, 2, 100) != ESP_OK) {
         ESP_LOGW(TAG, "MMA7660 accelerometer not responding (fall detection disabled)");
     }
 
