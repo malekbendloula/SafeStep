@@ -1,0 +1,7 @@
+# Name,   Type, SubType, Offset,   Size,     Flags
+# Flash 8 Mo. L'app est grande car le modele YOLO (~3 Mo) est integre a l'application.
+# Si votre ancien partitions.csv avait une autre ligne "storage", gardez SON type/sous-type.
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xf000,   0x1000,
+factory,  app,  factory, 0x10000,  0x500000,
+storage,  data, spiffs,  0x510000, 0x200000,
