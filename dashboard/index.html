@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SafeStep — Tableau de bord</title>
+<title>Tableau de bord SafeStep</title>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <style>
   :root {
@@ -74,7 +74,7 @@
     <div id="statusIcon">✓</div>
     <div>
       <div id="statusText">En attente de données…</div>
-      <div id="statusSub">La télémétrie arrive toutes les 5 secondes.</div>
+      <div id="statusSub"></div>
     </div>
   </section>
 
@@ -103,7 +103,7 @@
       <input type="file" id="fileInput" accept="image/*" hidden>
       <span class="muted" id="imgInfo"></span>
     </div>
-    <div id="imgWrap"><div id="imgPlaceholder">La photo est réduite puis envoyée à l'appareil, qui renvoie son verdict.</div></div>
+    <div id="imgWrap"><div id="imgPlaceholder">Choisissez une photo ou prenez-en une avec la webcam.</div></div>
     <div id="visionResult"></div>
   </section>
 
@@ -112,9 +112,9 @@
     <div class="row">
       <label class="muted" for="bpmMax">Seuil BPM max</label>
       <input type="number" id="bpmMax" min="40" max="220" value="130">
-      <button id="setBpm">Envoyer</button>
+      <button id="setBpm">Enregistrer le seuil</button>
     </div>
-    <p class="muted" style="margin:8px 0 14px">Entre 40 et 220. Au-delà, l'alarme « BPM_ELEVE » se déclenche.</p>
+    <p class="muted" style="margin:8px 0 14px">Entre 40 et 220.</p>
     <div class="row"><button class="secondary" id="histBtn">Charger l'historique</button></div>
     <div class="tbl-wrap">
       <table><thead><tr><th>Date</th><th>Événement</th><th>BPM</th></tr></thead><tbody id="histBody"></tbody></table>
@@ -139,7 +139,7 @@ $("prefix").value = cfg.prefix;
 
 const MAX_B64 = 64 * 1024;          // limite cote appareil (MAX_B64 dans main.c)
 const ALERT_LABELS = {
-  SOS_URGENCE: "SOS — bouton d'urgence pressé",
+  SOS_URGENCE: "Bouton SOS pressé",
   CHUTE_DETECTEE: "Chute détectée",
   BPM_ELEVE: "Rythme cardiaque trop élevé",
   "IA:DANGER_fire": "Feu détecté sur la photo",
@@ -186,14 +186,14 @@ function onTelemetry(s) {
   $("temp").textContent = Number(d.temp).toFixed(1);
   $("acc").textContent = Number(d.acc).toFixed(2);
   push("bpm", d.bpm); push("temp", d.temp); push("acc", d.acc);
-  draw("bpmChart", series.bpm, "#e5484d"); draw("tempChart", series.temp, "#e5a03a"); draw("accChart", series.acc, "#4c8dff", 1.8);
+  draw("bpmChart", series.bpm, "#e5484d"); draw("tempChart", series.temp, "#e5a03a"); draw("accChart", series.acc, "#4c8dff", 1.5);
 
   const st = String(d.status || "OK");
   const alert = st in ALERT_LABELS;
   $("statusCard").classList.toggle("alert", alert);
   $("statusIcon").textContent = alert ? "!" : "✓";
-  $("statusText").textContent = alert ? ALERT_LABELS[st] : (st === "OK" ? "Tout va bien" : st.replace(/^IA:/, "Photo : "));
-  $("statusSub").textContent = `Statut appareil : ${st} · mis à jour ${new Date().toLocaleTimeString()}`;
+  $("statusText").textContent = alert ? ALERT_LABELS[st] : (st === "OK" ? "Tout va bien" : st === "IA:SAFE" ? "Aucun feu sur la dernière photo" : st.replace(/^IA:/, "Photo : "));
+  $("statusSub").textContent = `Mis à jour à ${new Date().toLocaleTimeString()}`;
   if (alert && document.title.indexOf("⚠") !== 0) document.title = "⚠ " + document.title;
   if (!alert) document.title = document.title.replace(/^⚠ /, "");
 }
@@ -253,7 +253,7 @@ function send(cmd) {
 $("histBtn").onclick = () => send("GET_HISTORY");
 $("setBpm").onclick = () => {
   const v = parseInt($("bpmMax").value, 10);
-  if (!(v >= 40 && v <= 220)) return log("Seuil invalide : il doit être entre 40 et 220");
+  if (!(v >= 40 && v <= 220)) return log("Seuil invalide. Il doit être entre 40 et 220.");
   send(`CONFIG:{"bpm_max":${v}}`);
 };
 $("reconnect").onclick = () => {
@@ -300,7 +300,7 @@ function sendImage(source, sw, sh) {
   client.publish(topic("image"), enc.url, { qos: 0 });
   log(`→ photo ${enc.w}×${enc.h} (${(enc.url.length / 1024).toFixed(1)} Ko)`);
   setTimeout(() => {
-    if (pendingImage) { pendingImage = null; $("visionResult").textContent = "Pas de réponse (appareil occupé ou hors ligne ?)"; }
+    if (pendingImage) { pendingImage = null; $("visionResult").textContent = "Pas de réponse de l'appareil. Vérifiez qu'il est en ligne, puis renvoyez la photo."; }
   }, 20000);
 }
 
@@ -311,8 +311,8 @@ function onResult(s) {
   const res = $("visionResult");
   if (r.error) { res.textContent = "Erreur de l'appareil : " + r.error; res.style.color = "var(--warn)"; return log("Vision : " + r.error); }
   const danger = r.state === "danger";
-  res.textContent = (danger ? "🔥 Feu détecté" : "✓ Aucun feu détecté") +
-    ` — analyse ${r.ms} ms` + (rtt ? `, aller-retour ${(rtt / 1000).toFixed(1)} s` : "");
+  res.textContent = (danger ? "Feu détecté" : "Aucun feu détecté") +
+    `, analyse ${r.ms} ms` + (rtt ? `, aller-retour ${(rtt / 1000).toFixed(1)} s` : "");
   res.style.color = danger ? "var(--bad)" : "var(--ok)";
   const img = $("sentImg");
   if (img) {
@@ -359,7 +359,7 @@ $("snapBtn").onclick = () => {
 };
 
 window.addEventListener("resize", () => {
-  draw("bpmChart", series.bpm, "#e5484d"); draw("tempChart", series.temp, "#e5a03a"); draw("accChart", series.acc, "#4c8dff", 1.8);
+  draw("bpmChart", series.bpm, "#e5484d"); draw("tempChart", series.temp, "#e5a03a"); draw("accChart", series.acc, "#4c8dff", 1.5);
 });
 connect();
 </script>
