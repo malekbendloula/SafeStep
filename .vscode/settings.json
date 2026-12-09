@@ -27,6 +27,6 @@
   "idf.customExtraVars": {
     "IDF_TARGET": "esp32s3"
   },
-  "idf.port": "/dev/ttyUSB0",
+  "idf.port": "COM6",
   "idf.flashType": "UART"
 }
