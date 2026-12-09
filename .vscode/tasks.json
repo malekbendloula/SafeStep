@@ -1,0 +1,46 @@
+{
+  "version": "2.0.0",
+  "inputs": [
+    {
+      "id": "port",
+      "type": "promptString",
+      "description": "Serial port of the ESP32-S3 (COM6 on Windows, /dev/ttyUSB0 or /dev/ttyACM0 on Linux, /dev/cu.usbmodem* on macOS)",
+      "default": "COM6"
+    }
+  ],
+  "tasks": [
+    {
+      "label": "SafeStep: Build",
+      "type": "shell",
+      "command": "idf.py build",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "SafeStep: Flash and Monitor",
+      "type": "shell",
+      "command": "idf.py -p ${input:port} flash monitor",
+      "problemMatcher": [],
+      "isBackground": true
+    },
+    {
+      "label": "SafeStep: Build, Flash, Monitor",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "SafeStep: Build",
+        "SafeStep: Flash and Monitor"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "SafeStep: Dashboard",
+      "type": "shell",
+      "command": "python -m http.server 8765 --directory dashboard",
+      "problemMatcher": [],
+      "isBackground": true
+    }
+  ]
+}
